@@ -29,63 +29,65 @@ async def fetch_insw_live(hs_code: str) -> str:
         )
         page = await browser.new_page()
 
-        # Intercept JSON responses from INSW backend
+        # Intercept ONLY real HS/tariff/lartas API JSON (skip auth/menu/token)
         async def handle_response(response):
             try:
-                if "insw.go.id" in response.url and "json" in response.headers.get("content-type", ""):
-                    if response.status == 200:
-                        data = await response.text()
-                        if len(data) > 50 and any(k in data.lower() for k in ["bm", "ppn", "pph", "lartas", "tarif", hs_code]):
-                            captured_json.append(f"URL: {response.url}\n{data[:3000]}")
+                url = response.url.lower()
+                if "insw.go.id" not in url:
+                    return
+                if any(skip in url for skip in ["auth", "token", "menu", "login", "captcha", "static", "config"]):
+                    return
+                ct = response.headers.get("content-type", "")
+                if "json" in ct and response.status == 200:
+                    data = await response.text()
+                    if len(data) > 100:
+                        print(f"  [JSON HIT] {response.url} ({len(data)} chars)", flush=True)
+                        captured_json.append(f"URL: {response.url}\n{data[:4000]}")
             except Exception:
                 pass
 
         page.on("response", handle_response)
 
         await page.goto(f"https://www.insw.go.id/intr?keyword={hs_code}", timeout=45000)
-        await page.wait_for_timeout(4000)
+        await page.wait_for_timeout(5000)
 
-        # Fill search input if still empty and submit
-        search_box = page.locator("input[type='text']").first
-        if await search_box.count() > 0:
-            await search_box.fill(hs_code)
-            await search_box.press("Enter")
-            await page.wait_for_timeout(4000)
-
-        # Click Detail / Lihat / HS code row to open full tariff & Lartas view
-        for selector in [
-            page.get_by_text("Detail", exact=False).first,
-            page.get_by_text("Lihat", exact=False).first,
+        # Click any row/button containing the HS code or "Detail" / "Lihat"
+        for target in [
+            page.locator("button:has-text('Detail'), a:has-text('Detail')").first,
+            page.locator("button:has-text('Lihat'), a:has-text('Lihat')").first,
+            page.locator(f"tr:has-text('{hs_code}') button, tr:has-text('{hs_code}') a").first,
             page.get_by_text(hs_code, exact=False).last,
         ]:
             try:
-                if await selector.count() > 0:
-                    await selector.click(timeout=3000)
-                    await page.wait_for_timeout(3000)
+                if await target.count() > 0:
+                    await target.click(timeout=3000)
+                    await page.wait_for_timeout(4000)
+                    print(f"  [CLICKED] {target}", flush=True)
                     break
             except Exception:
                 continue
 
-        # Click Tariff / Lartas tabs if present
+        # Click Tariff / Lartas tabs if present on detail page
         for tab_name in ["Tarif", "Lartas", "Regulasi", "Impor"]:
             try:
                 tab = page.get_by_text(tab_name, exact=False).first
                 if await tab.count() > 0:
                     await tab.click(timeout=2000)
-                    await page.wait_for_timeout(1500)
+                    await page.wait_for_timeout(2000)
             except Exception:
                 continue
 
         page_text = await page.inner_text("body")
         await browser.close()
 
-        combined = page_text[:6000]
+        combined = page_text[:4000]
         if captured_json:
-            combined += "\n\n--- CAPTURED API JSON ---\n" + "\n\n".join(captured_json[:3])
+            # Prefer the largest JSON responses (actual tariff/Lartas data)
+            captured_json.sort(key=len, reverse=True)
+            combined += "\n\n--- CAPTURED API JSON ---\n" + "\n\n".join(captured_json[:4])
 
         print(f"[2] Scraped {len(combined)} chars (JSON hits: {len(captured_json)}).", flush=True)
-        return combined[:12000]
-
+        return combined[:14000]
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_text = update.message.text.strip()
     digits = re.sub(r"[^0-9]", "", user_text)
