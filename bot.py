@@ -48,14 +48,22 @@ async def fetch_insw_live(hs_code: str) -> str:
 
         page.on("response", handle_response)
 
-        await page.goto(f"https://www.insw.go.id/intr?keyword={hs_code}", timeout=45000)
+        await page.goto("https://www.insw.go.id/intr", timeout=45000)
+        await page.wait_for_timeout(4000)
+
+        # Type the HS code into the real search box and press Enter
+        search_box = page.locator("input[type='text'], input[type='search'], input[placeholder*='HS'], input[placeholder*='Cari']").first
+        await search_box.wait_for(state="visible", timeout=10000)
+        await search_box.click()
+        await search_box.fill(hs_code)
+        await search_box.press("Enter")
         await page.wait_for_timeout(5000)
 
-        # Click any row/button containing the HS code or "Detail" / "Lihat"
+        # Click the matching HS code row or Detail button inside the results table
         for target in [
-            page.locator("button:has-text('Detail'), a:has-text('Detail')").first,
-            page.locator("button:has-text('Lihat'), a:has-text('Lihat')").first,
             page.locator(f"tr:has-text('{hs_code}') button, tr:has-text('{hs_code}') a").first,
+            page.locator("table button:has-text('Detail'), table a:has-text('Detail')").first,
+            page.locator("button:has-text('Detail'), a:has-text('Detail')").first,
             page.get_by_text(hs_code, exact=False).last,
         ]:
             try:
@@ -66,7 +74,6 @@ async def fetch_insw_live(hs_code: str) -> str:
                     break
             except Exception:
                 continue
-
         # Click Tariff / Lartas tabs if present on detail page
         for tab_name in ["Tarif", "Lartas", "Regulasi", "Impor"]:
             try:
